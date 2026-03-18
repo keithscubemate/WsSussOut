@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ControlLayer/ControlLayer.csproj" />
+  <Project Path="WsSussOut.Blazor/WsSussOut.Blazor.csproj" />
+</Solution>

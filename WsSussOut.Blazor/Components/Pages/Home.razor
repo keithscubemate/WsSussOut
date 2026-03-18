@@ -1,0 +1,253 @@
+@page "/"
+@rendermode InteractiveServer
+@using ControlLayer
+@using System.Net.Http.Json
+@inject SimulatedMachine Machine
+@inject IHttpClientFactory ClientFactory
+@implements IDisposable
+
+<PageTitle>WsSussOut — Blazor</PageTitle>
+
+<h2>Machine Control — SignalR vs Polling (Blazor)</h2>
+
+<div class="panels">
+
+    <!-- ── SignalR panel (direct injection — no network hop) ─────────── -->
+    <div class="panel signalr-panel">
+        <h3>Direct injection <small style="font-weight:normal;font-size:.75rem">(same process as machine)</small></h3>
+
+        <div class="state-badge @StateCssClass(_liveState)">@_liveState</div>
+        <div class="position">Position: <strong>@_livePosition.ToString("F4")</strong></div>
+        <div class="stats">Updates: @_liveUpdates | @_liveRate.ToString("F1") /s</div>
+
+        <div class="buttons">
+            <button @onclick="LiveStart">Start</button>
+            <button @onclick="LiveStop">Stop</button>
+            <button @onclick="LiveCalibrate">Calibrate</button>
+            <button @onclick="LiveFault" class="btn-danger">Fault</button>
+            <button @onclick="LiveClear">Clear Fault</button>
+        </div>
+
+        <h4>Diagnostic Log (last 20)</h4>
+        <div class="diag-log">
+            @foreach (var entry in _diagnosticLog)
+            {
+                <div class="diag-entry">[@entry.Timestamp.ToString("HH:mm:ss.fff")] @entry.SensorId: @entry.Value.ToString("F4")</div>
+            }
+        </div>
+    </div>
+
+    <!-- ── Polling panel (REST poll against the same server's API) ────── -->
+    <div class="panel polling-panel">
+        <h3>REST Polling <small style="font-weight:normal;font-size:.75rem">(HTTP to /api/machine/snapshot)</small></h3>
+
+        <div class="state-badge @StateCssClass(_pollState)">@_pollState</div>
+        <div class="position">Position: <strong>@_pollPosition.ToString("F4")</strong></div>
+        <div class="stats">Updates: @_pollUpdates | @_pollRate.ToString("F1") /s</div>
+
+        <div class="interval-select">
+            Interval:
+            <select @onchange="OnIntervalChange">
+                <option value="100">100 ms</option>
+                <option value="500" selected>500 ms</option>
+                <option value="1000">1000 ms</option>
+                <option value="0">none</option>
+            </select>
+        </div>
+
+        <div class="buttons">
+            <button @onclick="PollStart">Start</button>
+            <button @onclick="PollStop">Stop</button>
+            <button @onclick="PollCalibrate">Calibrate</button>
+            <button @onclick="PollFault" class="btn-danger">Fault</button>
+            <button @onclick="PollClear">Clear Fault</button>
+        </div>
+    </div>
+</div>
+
+<style>
+    .panels { display: flex; gap: 2rem; flex-wrap: wrap; }
+    .panel { flex: 1; min-width: 320px; border: 2px solid #ccc; border-radius: 8px; padding: 1rem; background: #fff; }
+    .signalr-panel { border-color: #3b82f6; }
+    .polling-panel { border-color: #f59e0b; }
+    .state-badge { display: inline-block; padding: .2rem .75rem; border-radius: 9999px; color: #fff; font-weight: bold; margin-bottom: .5rem; font-size: .85rem; }
+    .state-idle { background: #6b7280; }
+    .state-running { background: #22c55e; }
+    .state-calibrating { background: #3b82f6; }
+    .state-fault { background: #ef4444; }
+    .state-unknown { background: #9ca3af; }
+    .position { font-size: 1.2rem; margin: .5rem 0; font-variant-numeric: tabular-nums; }
+    .stats { font-size: .8rem; color: #666; margin-bottom: .75rem; }
+    .buttons { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+    .buttons button { padding: .3rem .7rem; cursor: pointer; border-radius: 4px; border: 1px solid #ccc; background: #f9fafb; }
+    .buttons button:hover { background: #e5e7eb; }
+    .btn-danger { background: #ef4444 !important; color: white !important; border-color: #dc2626 !important; }
+    .interval-select { margin-bottom: .75rem; font-size: .85rem; }
+    .interval-select select { margin-left: .4rem; padding: .2rem .4rem; border-radius: 4px; border: 1px solid #ccc; }
+    .diag-log { font-family: monospace; font-size: .75rem; height: 200px; overflow-y: auto; background: #f8f9fa; padding: .4rem .5rem; border-radius: 4px; border: 1px solid #e5e7eb; }
+    .diag-entry { border-bottom: 1px solid #e5e7eb; padding: 1px 0; }
+</style>
+
+@code {
+    // ── Direct-injection state ────────────────────────────────────────────────
+    private string _liveState = "Unknown";
+    private double _livePosition;
+    private int _liveUpdates;
+    private double _liveRate;
+    private long _liveLastSecondUpdates;
+    private DateTimeOffset _liveRateWindow = DateTimeOffset.UtcNow;
+
+    private record DiagEntry(string SensorId, double Value, DateTimeOffset Timestamp);
+    private readonly Queue<DiagEntry> _diagnosticLog = new();
+
+    // ── Polling state ─────────────────────────────────────────────────────────
+    private string _pollState = "Unknown";
+    private double _pollPosition;
+    private int _pollUpdates;
+    private double _pollRate;
+    private long _pollLastSecondUpdates;
+    private DateTimeOffset _pollRateWindow = DateTimeOffset.UtcNow;
+    private int _pollIntervalMs = 500;
+    private PeriodicTimer? _pollTimer;
+    private CancellationTokenSource? _pollCts;
+
+    protected override void OnInitialized()
+    {
+        // Subscribe directly to the machine — no SignalR, no HTTP
+        Machine.StateChanged += OnMachineStateChanged;
+        Machine.PositionChanged += OnMachinePositionChanged;
+        Machine.DiagnosticSampleAvailable += OnDiagnosticSample;
+
+        // Seed from current state
+        _liveState = Machine.CurrentState.ToString();
+        _livePosition = Machine.CurrentPosition;
+
+        StartPolling();
+    }
+
+    // ── Direct injection button handlers ─────────────────────────────────────
+
+    private void LiveStart()     => Machine.Start();
+    private void LiveStop()      => Machine.Stop();
+    private void LiveCalibrate() => Machine.StartCalibration();
+    private void LiveFault()     => Machine.TriggerFault();
+    private void LiveClear()     => Machine.ClearFault();
+
+    // ── Polling button handlers ───────────────────────────────────────────────
+
+    private Task PollStart()     => SendRestCommand("start");
+    private Task PollStop()      => SendRestCommand("stop");
+    private Task PollCalibrate() => SendRestCommand("calibrate");
+    private Task PollFault()     => SendRestCommand("fault");
+    private Task PollClear()     => SendRestCommand("clear");
+
+    // ── Machine event handlers ────────────────────────────────────────────────
+
+    private void OnMachineStateChanged(object? sender, MachineStateChangedEventArgs e)
+    {
+        _liveState = e.Current.ToString();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnMachinePositionChanged(object? sender, PositionChangedEventArgs e)
+    {
+        _livePosition = e.Position;
+        _liveUpdates++;
+        UpdateRate(ref _liveLastSecondUpdates, ref _liveRateWindow, ref _liveRate, _liveUpdates);
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnDiagnosticSample(object? sender, DiagnosticSampleEventArgs e)
+    {
+        _diagnosticLog.Enqueue(new DiagEntry(e.SensorId, e.Value, e.Timestamp));
+        while (_diagnosticLog.Count > 20) _diagnosticLog.Dequeue();
+        InvokeAsync(StateHasChanged);
+    }
+
+    // ── Polling ───────────────────────────────────────────────────────────────
+
+    private void StartPolling()
+    {
+        _pollCts?.Cancel();
+        _pollCts = new CancellationTokenSource();
+        _pollTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(_pollIntervalMs));
+        _ = PollLoop(_pollCts.Token);
+    }
+
+    private async Task PollLoop(CancellationToken ct)
+    {
+        var http = ClientFactory.CreateClient("MachineApi");
+        while (!ct.IsCancellationRequested && await _pollTimer!.WaitForNextTickAsync(ct))
+        {
+            try
+            {
+                var snap = await http.GetFromJsonAsync<SnapshotDto>("/api/machine/snapshot", ct);
+                if (snap is null) continue;
+                _pollState = snap.State;
+                _pollPosition = snap.Position;
+                _pollUpdates++;
+                UpdateRate(ref _pollLastSecondUpdates, ref _pollRateWindow, ref _pollRate, _pollUpdates);
+                await InvokeAsync(StateHasChanged);
+            }
+            catch (OperationCanceledException) { break; }
+            catch { /* swallow transient errors */ }
+        }
+    }
+
+    private void OnIntervalChange(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var ms))
+        {
+            return;
+        }
+
+        if (ms == 0) {
+            _pollTimer?.Dispose();
+            return;
+        }
+
+        _pollIntervalMs = ms;
+        _pollTimer?.Dispose();
+        StartPolling();
+    }
+
+    private async Task SendRestCommand(string command)
+    {
+        var http = ClientFactory.CreateClient("MachineApi");
+        await http.PostAsJsonAsync("/api/machine/command", new { command });
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static void UpdateRate(ref long lastCount, ref DateTimeOffset window, ref double rate, int total)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var elapsed = (now - window).TotalSeconds;
+        if (elapsed >= 1.0)
+        {
+            rate = (total - lastCount) / elapsed;
+            lastCount = total;
+            window = now;
+        }
+    }
+
+    private static string StateCssClass(string state) => state.ToLowerInvariant() switch
+    {
+        "idle"        => "state-idle",
+        "running"     => "state-running",
+        "calibrating" => "state-calibrating",
+        "fault"       => "state-fault",
+        _             => "state-unknown"
+    };
+
+    public void Dispose()
+    {
+        Machine.StateChanged -= OnMachineStateChanged;
+        Machine.PositionChanged -= OnMachinePositionChanged;
+        Machine.DiagnosticSampleAvailable -= OnDiagnosticSample;
+        _pollCts?.Cancel();
+        _pollTimer?.Dispose();
+    }
+
+    private record SnapshotDto(string State, double Position, DateTimeOffset Timestamp);
+}

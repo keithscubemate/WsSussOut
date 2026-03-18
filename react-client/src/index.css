@@ -1,0 +1,139 @@
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #f5f5f5;
+  color: #111;
+}
+
+nav {
+  background: #1e293b;
+  padding: .75rem 1.5rem;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+}
+
+nav a {
+  color: #94a3b8;
+  text-decoration: none;
+  padding: .35rem .75rem;
+  border-radius: 6px;
+  font-size: .9rem;
+}
+
+nav a:hover { color: #fff; background: #334155; }
+nav a.active { color: #fff; background: #3b82f6; }
+nav .title { color: #fff; font-weight: bold; margin-right: 1rem; }
+
+main {
+  padding: 1.5rem;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+h2 { margin: 0 0 1.25rem; }
+h3 { margin: 0 0 .75rem; }
+h4 { margin: .75rem 0 .35rem; }
+
+.panels {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.panel {
+  flex: 1;
+  min-width: 320px;
+  background: #fff;
+  border: 2px solid #ccc;
+  border-radius: 10px;
+  padding: 1.25rem;
+}
+
+.panel.signalr { border-color: #3b82f6; }
+.panel.polling  { border-color: #f59e0b; }
+
+.state-badge {
+  display: inline-block;
+  padding: .2rem .75rem;
+  border-radius: 9999px;
+  color: #fff;
+  font-weight: bold;
+  font-size: .85rem;
+  margin-bottom: .6rem;
+}
+
+.state-idle        { background: #6b7280; }
+.state-running     { background: #22c55e; }
+.state-calibrating { background: #3b82f6; }
+.state-fault       { background: #ef4444; }
+.state-unknown     { background: #9ca3af; }
+
+.position {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+  margin: .4rem 0;
+}
+
+.stats {
+  font-size: .8rem;
+  color: #666;
+  margin-bottom: .9rem;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-bottom: 1rem;
+}
+
+.buttons button {
+  padding: .3rem .7rem;
+  cursor: pointer;
+  border-radius: 5px;
+  border: 1px solid #ccc;
+  background: #f9fafb;
+  font-size: .85rem;
+}
+
+.buttons button:hover { background: #e5e7eb; }
+
+.btn-danger {
+  background: #ef4444 !important;
+  color: white !important;
+  border-color: #dc2626 !important;
+}
+
+.interval-row {
+  margin-bottom: .75rem;
+  font-size: .85rem;
+}
+
+.interval-row select {
+  margin-left: .4rem;
+  padding: .2rem .4rem;
+  border-radius: 4px;
+  border: 1px solid #ccc;
+}
+
+.diag-log {
+  font-family: monospace;
+  font-size: .75rem;
+  height: 220px;
+  overflow-y: auto;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: .4rem .5rem;
+}
+
+.diag-entry {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 1px 0;
+  white-space: nowrap;
+}
+
+.diag-entry:last-child { border-bottom: none; }
